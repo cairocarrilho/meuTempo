@@ -1,0 +1,100 @@
+import { supabase } from '../lib/supabase'
+import type { Database, WorkSession } from '../types'
+
+function getClient() {
+  if (!supabase) throw new Error('Supabase não está configurado.')
+  return supabase
+}
+
+export async function getSessions(): Promise<WorkSession[]> {
+  const { data, error } = await getClient()
+    .from('work_sessions')
+    .select('*')
+    .order('started_at', { ascending: false })
+    .limit(50)
+
+  if (error) throw error
+  return data
+}
+
+export async function createSession(description: string): Promise<WorkSession> {
+  const client = getClient()
+  const { data: userData, error: userError } = await client.auth.getUser()
+  if (userError) throw userError
+  if (!userData.user) throw new Error('Sua sessão expirou. Entre novamente.')
+
+  const startedAt = new Date().toISOString()
+  const { data, error } = await client
+    .from('work_sessions')
+    .insert({
+      user_id: userData.user.id,
+      description,
+      started_at: startedAt,
+      segment_started_at: startedAt,
+      paused_at: null,
+      ended_at: null,
+      status: 'running',
+      elapsed_seconds: 0,
+    })
+    .select()
+    .single()
+
+  if (error) throw error
+  return data
+}
+
+export async function pauseSession(session: WorkSession): Promise<WorkSession> {
+  if (session.status !== 'running' || !session.segment_started_at) {
+    throw new Error('Esta sessão não está em andamento.')
+  }
+  const pausedAt = new Date()
+  const elapsedSeconds =
+    session.elapsed_seconds +
+    Math.max(0, Math.floor((pausedAt.getTime() - new Date(session.segment_started_at).getTime()) / 1000))
+
+  return updateSession(session.id, {
+    status: 'paused',
+    elapsed_seconds: elapsedSeconds,
+    paused_at: pausedAt.toISOString(),
+    segment_started_at: null,
+  })
+}
+
+export async function resumeSession(session: WorkSession): Promise<WorkSession> {
+  if (session.status !== 'paused') throw new Error('Esta sessão não está pausada.')
+  return updateSession(session.id, {
+    status: 'running',
+    paused_at: null,
+    segment_started_at: new Date().toISOString(),
+  })
+}
+
+export async function finishSession(session: WorkSession): Promise<WorkSession> {
+  if (session.status === 'completed') throw new Error('Esta sessão já foi finalizada.')
+  const endedAt = new Date()
+  const elapsedSeconds =
+    session.elapsed_seconds +
+    (session.status === 'running' && session.segment_started_at
+      ? Math.max(0, Math.floor((endedAt.getTime() - new Date(session.segment_started_at).getTime()) / 1000))
+      : 0)
+
+  return updateSession(session.id, {
+    status: 'completed',
+    elapsed_seconds: elapsedSeconds,
+    ended_at: endedAt.toISOString(),
+    paused_at: null,
+    segment_started_at: null,
+  })
+}
+
+async function updateSession(id: string, values: Database['public']['Tables']['work_sessions']['Update']) {
+  const { data, error } = await getClient()
+    .from('work_sessions')
+    .update(values)
+    .eq('id', id)
+    .select()
+    .single()
+
+  if (error) throw error
+  return data
+}
