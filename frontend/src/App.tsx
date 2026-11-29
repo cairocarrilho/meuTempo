@@ -216,10 +216,7 @@ function App() {
           <span className="eyebrow">QUASE LÁ</span>
           <h1>Conecte seu Supabase</h1>
           <p>Adicione as credenciais do projeto no arquivo <code>frontend/.env</code> para começar a registrar suas horas.</p>
-          <div className="setup-code">
-            <code>VITE_SUPABASE_URL=https://seu-projeto.supabase.co</code>
-            <code>VITE_SUPABASE_ANON_KEY=sua-chave-publicável</code>
-          </div>
+          
           <p className="setup-footnote">Depois, execute o script <code>supabase/schema.sql</code> no SQL Editor do seu projeto.</p>
         </div>
       </div>
