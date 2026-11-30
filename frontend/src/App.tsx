@@ -29,6 +29,7 @@ import {
   resumeSession,
 } from './services/sessions'
 import type { WorkSession } from './types'
+import { getErrorMessage } from './utils/errors'
 import { formatDuration, getSessionDuration } from './utils/time'
 import './App.css'
 
@@ -81,7 +82,7 @@ function App() {
     try {
       setSessions(await getSessions())
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Não foi possível carregar as sessões.')
+      setError(getErrorMessage(caught, 'Não foi possível carregar as sessões.'))
     } finally {
       setSessionsLoading(false)
     }
@@ -193,7 +194,7 @@ function App() {
     try {
       await action()
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Algo deu errado. Tente novamente.')
+      setError(getErrorMessage(caught, 'Algo deu errado. Tente novamente.'))
     } finally {
       setSaving(false)
     }

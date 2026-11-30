@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowRight, Clock3, Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { getErrorMessage } from '../utils/errors'
 
 function AuthScreen() {
   const [mode, setMode] = useState<'login' | 'signup'>('login')
@@ -30,7 +31,7 @@ function AuthScreen() {
         if (authError) throw authError
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Não foi possível autenticar. Tente novamente.')
+      setError(getErrorMessage(caught, 'Não foi possível autenticar. Tente novamente.'))
     } finally {
       setLoading(false)
     }
