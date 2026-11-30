@@ -10,6 +10,7 @@ import {
   Clock3,
   Coffee,
   Command,
+  FolderKanban,
   LogOut,
   MoreHorizontal,
   Pause,
@@ -22,16 +23,19 @@ import {
 import type { User } from '@supabase/supabase-js'
 import AuthScreen from './components/AuthScreen'
 import HistoryScreen from './components/HistoryScreen'
+import ProjectsScreen from './components/ProjectsScreen'
 import { supabase } from './lib/supabase'
 import {
   createSession,
   finishSession,
+  getAllSessions,
   getSessions,
   pauseSession,
   resumeSession,
   SESSIONS_PAGE_SIZE,
 } from './services/sessions'
-import type { WorkSession } from './types'
+import { createProject, getProjects } from './services/projects'
+import type { Project, WorkSession } from './types'
 import { getErrorMessage } from './utils/errors'
 import { formatDuration, getSessionDuration } from './utils/time'
 import './App.css'
@@ -47,18 +51,23 @@ const timeFormatter = new Intl.DateTimeFormat('pt-BR', {
   minute: '2-digit',
 })
 
-type AppPage = 'dashboard' | 'history'
+type AppPage = 'dashboard' | 'projects' | 'history'
 
 function App() {
   const [user, setUser] = useState<User | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [sessions, setSessions] = useState<WorkSession[]>([])
+  const [allSessions, setAllSessions] = useState<WorkSession[]>([])
+  const [projects, setProjects] = useState<Project[]>([])
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
   const [nextSessionsOffset, setNextSessionsOffset] = useState(0)
   const [hasMoreSessions, setHasMoreSessions] = useState(false)
   const [sessionsLoading, setSessionsLoading] = useState(false)
   const [loadingMoreSessions, setLoadingMoreSessions] = useState(false)
   const [currentPage, setCurrentPage] = useState<AppPage>('dashboard')
   const [description, setDescription] = useState('')
+  const [projectDescription, setProjectDescription] = useState('')
+  const [projectName, setProjectName] = useState('')
   const [now, setNow] = useState(Date.now())
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -78,6 +87,9 @@ function App() {
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null)
       setSessions([])
+      setAllSessions([])
+      setProjects([])
+      setSelectedProjectId(null)
       setNextSessionsOffset(0)
       setHasMoreSessions(false)
       setCurrentPage('dashboard')
@@ -126,6 +138,24 @@ function App() {
   useEffect(() => {
     if (user) void refreshSessions()
   }, [user, refreshSessions])
+
+  const refreshProjects = useCallback(async () => {
+    if (!user || !supabase) return
+    try {
+      const [loadedProjects, loadedSessions] = await Promise.all([
+        getProjects(),
+        getAllSessions(),
+      ])
+      setProjects(loadedProjects)
+      setAllSessions(loadedSessions)
+    } catch (caught) {
+      setError(getErrorMessage(caught, 'Não foi possível carregar os projetos.'))
+    }
+  }, [user])
+
+  useEffect(() => {
+    if (user) void refreshProjects()
+  }, [user, refreshProjects])
 
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 1000)
@@ -181,11 +211,26 @@ function App() {
     const task = description.trim()
     if (!task || activeSession) return
     await runAction(async () => {
-      const session = await createSession(task)
+      const session = await createSession(task, selectedProjectId)
       setSessions((current) => [session, ...current])
+      setAllSessions((current) => [session, ...current])
       setNextSessionsOffset((current) => current + 1)
       setDescription('')
       setNotice('Sessão iniciada. Bom trabalho!')
+    })
+  }
+
+  async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const name = projectName.trim()
+    if (!name) return
+    await runAction(async () => {
+      const project = await createProject(name, projectDescription)
+      setProjects((current) => [...current, project].sort((a, b) => a.name.localeCompare(b.name)))
+      setSelectedProjectId(project.id)
+      setProjectName('')
+      setProjectDescription('')
+      setNotice(`Projeto "${project.name}" criado.`)
     })
   }
 
@@ -222,6 +267,11 @@ function App() {
         .map((session) => (session.id === updated.id ? updated : session))
         .sort((a, b) => b.started_at.localeCompare(a.started_at)),
     )
+    setAllSessions((current) =>
+      current
+        .map((session) => (session.id === updated.id ? updated : session))
+        .sort((a, b) => b.started_at.localeCompare(a.started_at)),
+    )
   }
 
   async function runAction(action: () => Promise<void>) {
@@ -247,6 +297,7 @@ function App() {
 
   function navigateTo(page: AppPage) {
     setCurrentPage(page)
+    if (page === 'dashboard') void refreshProjects()
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -297,6 +348,9 @@ function App() {
           <button className={`nav-link ${currentPage === 'history' ? 'selected' : ''}`} onClick={() => navigateTo('history')} aria-current={currentPage === 'history' ? 'page' : undefined}>
             <CalendarDays size={17} /> Histórico
           </button>
+          <button className={`nav-link ${currentPage === 'projects' ? 'selected' : ''}`} onClick={() => navigateTo('projects')} aria-current={currentPage === 'projects' ? 'page' : undefined}>
+            <FolderKanban size={17} /> Projetos
+          </button>
         </nav>
 
         <div className="sidebar-bottom">
@@ -320,7 +374,7 @@ function App() {
 
       <main className="main-content" id="painel">
         <header className="topbar">
-          <div className="breadcrumb"><span>Meu espaço</span><span className="breadcrumb-slash">/</span><strong>{currentPage === 'dashboard' ? 'Painel' : 'Histórico'}</strong></div>
+          <div className="breadcrumb"><span>Meu espaço</span><span className="breadcrumb-slash">/</span><strong>{currentPage === 'dashboard' ? 'Painel' : currentPage === 'projects' ? 'Projetos' : 'Histórico'}</strong></div>
           <div className="topbar-right">
             <span className="today-date"><CalendarDays size={15} />{new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())}</span>
             <span className="topbar-avatar">{initials}</span>
@@ -387,18 +441,37 @@ function App() {
 
               {!activeSession ? (
                 <form className="start-form" onSubmit={(event) => void handleStart(event)}>
-                  <label className="sr-only" htmlFor="task-description">Descreva o que está fazendo</label>
-                  <input
-                    id="task-description"
-                    maxLength={120}
-                    placeholder="Ex.: Feature de WhatsApp"
-                    value={description}
-                    onChange={(event) => setDescription(event.target.value)}
-                    required
-                  />
-                  <button className="primary-button start-button" type="submit" disabled={!description.trim() || saving}>
-                    <Play size={16} fill="currentColor" />{saving ? 'Iniciando...' : 'Iniciar sessão'}
-                  </button>
+                  <div className="project-picker">
+                    <label htmlFor="project-selection">
+                      <FolderKanban size={13} />
+                      Projeto
+                    </label>
+                    <select
+                      id="project-selection"
+                      className="project-select"
+                      value={selectedProjectId ?? ''}
+                      onChange={(event) => setSelectedProjectId(event.target.value || null)}
+                    >
+                      <option value="">Sem projeto</option>
+                      {projects.map((project) => (
+                        <option key={project.id} value={project.id}>{project.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="task-input-row">
+                    <label className="sr-only" htmlFor="task-description">Descreva o que está fazendo</label>
+                    <input
+                      id="task-description"
+                      maxLength={120}
+                      placeholder="Ex.: Feature de WhatsApp"
+                      value={description}
+                      onChange={(event) => setDescription(event.target.value)}
+                      required
+                    />
+                    <button className="primary-button start-button" type="submit" disabled={!description.trim() || saving}>
+                      <Play size={16} fill="currentColor" />{saving ? 'Iniciando...' : 'Iniciar sessão'}
+                    </button>
+                  </div>
                 </form>
               ) : (
                 <div className="timer-actions">
@@ -470,6 +543,24 @@ function App() {
           </section>
           <footer className="page-footer"><span>Feito para respeitar seu tempo <span className="footer-heart">♥</span></span><span>Hora. · Seu tempo, com intenção.</span></footer>
         </div>
+        ) : currentPage === 'projects' ? (
+          <div className="dashboard">
+            {error && <div className="alert error-alert" role="alert">{error}</div>}
+            {notice && <div className="alert success-alert" role="status"><Check size={16} />{notice}</div>}
+            <ProjectsScreen
+              projects={projects}
+              sessions={allSessions}
+              now={now}
+              projectName={projectName}
+              projectDescription={projectDescription}
+              saving={saving}
+              onProjectNameChange={setProjectName}
+              onProjectDescriptionChange={setProjectDescription}
+              onCreateProject={(event) => void handleCreateProject(event)}
+              onGoToDashboard={() => navigateTo('dashboard')}
+            />
+            <footer className="page-footer"><span>Feito para respeitar seu tempo <span className="footer-heart">♥</span></span><span>Hora. · Seu tempo, com intenção.</span></footer>
+          </div>
         ) : (
           <div className="dashboard">
             {error && <div className="alert error-alert" role="alert">{error}</div>}

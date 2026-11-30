@@ -19,7 +19,17 @@ export async function getSessions(offset = 0): Promise<WorkSession[]> {
   return data
 }
 
-export async function createSession(description: string): Promise<WorkSession> {
+export async function getAllSessions(): Promise<WorkSession[]> {
+  const { data, error } = await getClient()
+    .from('work_sessions')
+    .select('*')
+    .order('started_at', { ascending: false })
+
+  if (error) throw error
+  return data
+}
+
+export async function createSession(description: string, projectId: string | null = null): Promise<WorkSession> {
   const client = getClient()
   const { data: userData, error: userError } = await client.auth.getUser()
   if (userError) throw userError
@@ -37,6 +47,7 @@ export async function createSession(description: string): Promise<WorkSession> {
       ended_at: null,
       status: 'running',
       elapsed_seconds: 0,
+      project_id: projectId,
     })
     .select()
     .single()
