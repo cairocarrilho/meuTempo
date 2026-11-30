@@ -1,17 +1,19 @@
 import { supabase } from '../lib/supabase'
 import type { Database, WorkSession } from '../types'
 
+export const SESSIONS_PAGE_SIZE = 50
+
 function getClient() {
   if (!supabase) throw new Error('Supabase não está configurado.')
   return supabase
 }
 
-export async function getSessions(): Promise<WorkSession[]> {
+export async function getSessions(offset = 0): Promise<WorkSession[]> {
   const { data, error } = await getClient()
     .from('work_sessions')
     .select('*')
     .order('started_at', { ascending: false })
-    .limit(50)
+    .range(offset, offset + SESSIONS_PAGE_SIZE - 1)
 
   if (error) throw error
   return data

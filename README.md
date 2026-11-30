@@ -22,7 +22,7 @@ Aplicação de acompanhamento de horas de desenvolvimento. O frontend fica em `f
 
 ## Estrutura
 
-- `frontend/src/components/`: componentes de interface, incluindo autenticação.
+- `frontend/src/components/`: componentes de interface, incluindo autenticação e histórico com busca, filtros e carregamento paginado.
 - `frontend/src/services/`: operações de sessões no Supabase.
 - `frontend/src/lib/`: inicialização do cliente Supabase.
 - `frontend/src/utils/`: formatação e cálculo do tempo.

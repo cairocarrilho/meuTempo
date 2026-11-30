@@ -26,6 +26,8 @@ create unique index if not exists work_sessions_one_open_per_user_idx
 
 alter table public.work_sessions enable row level security;
 
+grant select, insert, update on table public.work_sessions to authenticated;
+
 create policy "Users can read their own sessions"
   on public.work_sessions for select
   to authenticated

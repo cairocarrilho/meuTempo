@@ -15,11 +15,13 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   Sparkles,
   Square,
 } from 'lucide-react'
 import type { User } from '@supabase/supabase-js'
 import AuthScreen from './components/AuthScreen'
+import HistoryScreen from './components/HistoryScreen'
 import { supabase } from './lib/supabase'
 import {
   createSession,
@@ -27,6 +29,7 @@ import {
   getSessions,
   pauseSession,
   resumeSession,
+  SESSIONS_PAGE_SIZE,
 } from './services/sessions'
 import type { WorkSession } from './types'
 import { getErrorMessage } from './utils/errors'
@@ -44,11 +47,17 @@ const timeFormatter = new Intl.DateTimeFormat('pt-BR', {
   minute: '2-digit',
 })
 
+type AppPage = 'dashboard' | 'history'
+
 function App() {
   const [user, setUser] = useState<User | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [sessions, setSessions] = useState<WorkSession[]>([])
+  const [nextSessionsOffset, setNextSessionsOffset] = useState(0)
+  const [hasMoreSessions, setHasMoreSessions] = useState(false)
   const [sessionsLoading, setSessionsLoading] = useState(false)
+  const [loadingMoreSessions, setLoadingMoreSessions] = useState(false)
+  const [currentPage, setCurrentPage] = useState<AppPage>('dashboard')
   const [description, setDescription] = useState('')
   const [now, setNow] = useState(Date.now())
   const [saving, setSaving] = useState(false)
@@ -69,6 +78,9 @@ function App() {
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null)
       setSessions([])
+      setNextSessionsOffset(0)
+      setHasMoreSessions(false)
+      setCurrentPage('dashboard')
       setAuthLoading(false)
     })
 
@@ -80,13 +92,36 @@ function App() {
     setSessionsLoading(true)
     setError('')
     try {
-      setSessions(await getSessions())
+      const loadedSessions = await getSessions()
+      setSessions(loadedSessions)
+      setNextSessionsOffset(loadedSessions.length)
+      setHasMoreSessions(loadedSessions.length === SESSIONS_PAGE_SIZE)
     } catch (caught) {
       setError(getErrorMessage(caught, 'Não foi possível carregar as sessões.'))
     } finally {
       setSessionsLoading(false)
     }
   }, [user])
+
+  const loadMoreSessions = useCallback(async () => {
+    if (!user || !supabase || !hasMoreSessions || loadingMoreSessions) return
+    setLoadingMoreSessions(true)
+    setError('')
+    try {
+      const nextSessions = await getSessions(nextSessionsOffset)
+      setSessions((current) => {
+        const existingIds = new Set(current.map((session) => session.id))
+        return [...current, ...nextSessions.filter((session) => !existingIds.has(session.id))]
+          .sort((a, b) => b.started_at.localeCompare(a.started_at))
+      })
+      setNextSessionsOffset((current) => current + nextSessions.length)
+      setHasMoreSessions(nextSessions.length === SESSIONS_PAGE_SIZE)
+    } catch (caught) {
+      setError(getErrorMessage(caught, 'Não foi possível carregar mais sessões.'))
+    } finally {
+      setLoadingMoreSessions(false)
+    }
+  }, [hasMoreSessions, loadingMoreSessions, nextSessionsOffset, user])
 
   useEffect(() => {
     if (user) void refreshSessions()
@@ -148,6 +183,7 @@ function App() {
     await runAction(async () => {
       const session = await createSession(task)
       setSessions((current) => [session, ...current])
+      setNextSessionsOffset((current) => current + 1)
       setDescription('')
       setNotice('Sessão iniciada. Bom trabalho!')
     })
@@ -209,6 +245,11 @@ function App() {
     })
   }
 
+  function navigateTo(page: AppPage) {
+    setCurrentPage(page)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   if (!supabase) {
     return (
       <div className="setup-screen">
@@ -250,8 +291,12 @@ function App() {
 
         <div className="sidebar-label">MENU</div>
         <nav className="sidebar-nav" aria-label="Menu principal">
-          <a className="nav-link selected" href="#painel"><Command size={17} /> Painel</a>
-          <a className="nav-link" href="#historico"><CalendarDays size={17} /> Histórico</a>
+          <button className={`nav-link ${currentPage === 'dashboard' ? 'selected' : ''}`} onClick={() => navigateTo('dashboard')} aria-current={currentPage === 'dashboard' ? 'page' : undefined}>
+            <Command size={17} /> Painel
+          </button>
+          <button className={`nav-link ${currentPage === 'history' ? 'selected' : ''}`} onClick={() => navigateTo('history')} aria-current={currentPage === 'history' ? 'page' : undefined}>
+            <CalendarDays size={17} /> Histórico
+          </button>
         </nav>
 
         <div className="sidebar-bottom">
@@ -275,13 +320,14 @@ function App() {
 
       <main className="main-content" id="painel">
         <header className="topbar">
-          <div className="breadcrumb"><span>Meu espaço</span><span className="breadcrumb-slash">/</span><strong>Painel</strong></div>
+          <div className="breadcrumb"><span>Meu espaço</span><span className="breadcrumb-slash">/</span><strong>{currentPage === 'dashboard' ? 'Painel' : 'Histórico'}</strong></div>
           <div className="topbar-right">
             <span className="today-date"><CalendarDays size={15} />{new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())}</span>
             <span className="topbar-avatar">{initials}</span>
           </div>
         </header>
 
+        {currentPage === 'dashboard' ? (
         <div className="dashboard">
           <section className="welcome-row">
             <div>
@@ -389,9 +435,12 @@ function App() {
           <section className="history-section" id="historico">
             <div className="history-heading">
               <div><div className="section-kicker">SUAS ATIVIDADES</div><h2>Últimas sessões</h2></div>
-              <button className="text-button" onClick={() => void refreshSessions()} disabled={sessionsLoading}>
-                {sessionsLoading ? 'Atualizando...' : 'Atualizar'} <ArrowUpRight size={15} />
-              </button>
+              <div className="history-heading-actions">
+                <button className="text-button" onClick={() => navigateTo('history')}>Ver histórico <ArrowUpRight size={15} /></button>
+                <button className="text-button" onClick={() => void refreshSessions()} disabled={sessionsLoading}>
+                  {sessionsLoading ? 'Atualizando...' : 'Atualizar'} <RefreshCw size={14} />
+                </button>
+              </div>
             </div>
             {history.length ? (
               <div className="history-table-wrap">
@@ -421,6 +470,23 @@ function App() {
           </section>
           <footer className="page-footer"><span>Feito para respeitar seu tempo <span className="footer-heart">♥</span></span><span>Hora. · Seu tempo, com intenção.</span></footer>
         </div>
+        ) : (
+          <div className="dashboard">
+            {error && <div className="alert error-alert" role="alert">{error}</div>}
+            {notice && <div className="alert success-alert" role="status"><Check size={16} />{notice}</div>}
+            <HistoryScreen
+              sessions={sessions}
+              now={now}
+              loading={sessionsLoading}
+              loadingMore={loadingMoreSessions}
+              hasMore={hasMoreSessions}
+              onRefresh={() => void refreshSessions()}
+              onLoadMore={() => void loadMoreSessions()}
+              onGoToDashboard={() => navigateTo('dashboard')}
+            />
+            <footer className="page-footer"><span>Feito para respeitar seu tempo <span className="footer-heart">♥</span></span><span>Hora. · Seu tempo, com intenção.</span></footer>
+          </div>
+        )}
       </main>
       {saving && <div className="saving-indicator"><div className="loader small-loader" /> Salvando sessão</div>}
     </div>
